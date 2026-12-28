@@ -1865,6 +1865,27 @@ fn a_write_refused_while_an_apply_runs_elsewhere_is_kept_for_a_retry() {
 }
 
 #[test]
+fn discovery_reads_only_the_markdown_files_directly_in_each_root() {
+    let scratch = Scratch::new("nested-agents");
+    let agent = |name: &str| format!("---\nname: {name}\n---\n");
+    // Direct children of a root: agents, as Gentle Shell reads them.
+    scratch.write("home/.agents/direct.md", &agent("direct"));
+    scratch.write("agent/agents/mine.md", &agent("mine"));
+    // A nested file (a backup of the skills folder holding `name:` frontmatter,
+    // or an agent in a subfolder) is no agent: Gentle Shell lists `.md`
+    // children of the root only, so routing to it would be ignored at launch.
+    scratch.write(
+        "home/.agents/skills._dup_backup_20261113/chained-pr/SKILL.md",
+        &agent("chained-pr"),
+    );
+    scratch.write("agent/agents/sub/inner.md", &agent("inner"));
+    let env = scratch.env();
+    let discovered: Vec<String> = discover_agents(&env).into_iter().map(|a| a.name).collect();
+    assert_eq!(discovered, ["direct", "mine"]);
+    let uncovered: Vec<String> = uncovered_agents(&env).into_iter().map(|a| a.name).collect();
+    assert_eq!(uncovered, ["direct"]);
+}
+#[test]
 fn reported_agents_join_only_the_roots_gentle_shell_does_not_read() {
     let scratch = Scratch::new("reported-agents");
     let agent = |name: &str| format!("---\nname: {name}\n---\n");

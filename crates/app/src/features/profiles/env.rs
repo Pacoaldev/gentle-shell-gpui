@@ -64,7 +64,9 @@ impl Env {
     }
 }
 
-/// `listAgentFilesRecursive`: `.md` but not `.chain.md`, skipping `skills/`.
+/// `listAgentFiles`: `.md` but not `.chain.md`, directly in `dir`. Gentle
+/// Shell reads only the `.md` children of each root (no subfolders), so a
+/// nested file is no agent for it and routing to it is ignored at launch.
 fn list_agent_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
@@ -76,11 +78,7 @@ fn list_agent_files(dir: &Path, out: &mut Vec<PathBuf>) {
             continue;
         };
         let name = entry.file_name().to_string_lossy().into_owned();
-        if kind.is_dir() {
-            if name != "skills" {
-                list_agent_files(&entry.path(), out);
-            }
-        } else if kind.is_file() && name.ends_with(".md") && !name.ends_with(".chain.md") {
+        if kind.is_file() && name.ends_with(".md") && !name.ends_with(".chain.md") {
             out.push(entry.path());
         }
     }
