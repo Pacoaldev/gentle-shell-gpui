@@ -10,7 +10,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
 use crate::shared::banner::{BannerConfig, banner};
-use crate::shared::kisses::{HEART, LIPS, noise, paint_sprite};
+use crate::shared::particles::{HEART, LIPS, noise, paint_sprite};
 use crate::shared::ui;
 
 /// From Continue to the app.

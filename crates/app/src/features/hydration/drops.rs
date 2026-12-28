@@ -10,7 +10,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::shared::kisses::{noise, paint_sprite};
+use crate::shared::particles::{noise, paint_sprite};
 use crate::shared::{language, ui};
 
 /// The whole show, first drop to fade.
