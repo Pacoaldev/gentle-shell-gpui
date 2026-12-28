@@ -12,11 +12,11 @@ use std::time::Duration;
 use crate::shared::button::ActionButton;
 use gentle_core::appearance_preview::Grid;
 use gentle_core::backdrop_layout::MAX_PARALLAX;
+use gentle_core::composer_particles::ComposerParticles;
 use gentle_core::input_style::InputStyle;
 use gentle_core::interface_size;
 use gentle_core::panel_borders::PanelBorders;
 use gentle_core::theme_decorations::ThemeDecorations;
-use gentle_core::typing_kisses::TypingKisses;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -85,19 +85,23 @@ impl ThemeFilter {
     }
 }
 
-/// What each kiss choice is called, as the catalog key of its label.
-fn kisses_key(choice: TypingKisses) -> &'static str {
+/// What each typing effect is called, as the catalog key of its label.
+fn typing_effect_key(choice: ComposerParticles) -> &'static str {
     match choice {
-        TypingKisses::Auto => "settings.appearance.theme.typing_kisses_auto",
-        TypingKisses::Off => "settings.toggle.off",
+        ComposerParticles::Sparks => "settings.appearance.theme.typing_effect_sparks",
+        ComposerParticles::Lightning => "settings.appearance.theme.typing_effect_lightning",
+        ComposerParticles::Kisses => "settings.appearance.theme.typing_effect_kisses",
+        ComposerParticles::Off => "settings.toggle.off",
     }
 }
 
-/// One line next to the kiss choice, as the catalog key of its summary.
-fn kisses_summary_key(choice: TypingKisses) -> &'static str {
+/// One line next to the typing effect choice, as the catalog key of its summary.
+fn typing_effect_summary_key(choice: ComposerParticles) -> &'static str {
     match choice {
-        TypingKisses::Auto => "settings.appearance.theme.typing_kisses_summary_auto",
-        TypingKisses::Off => "settings.appearance.theme.typing_kisses_summary_off",
+        ComposerParticles::Sparks => "settings.appearance.theme.typing_effect_summary_sparks",
+        ComposerParticles::Lightning => "settings.appearance.theme.typing_effect_summary_lightning",
+        ComposerParticles::Kisses => "settings.appearance.theme.typing_effect_summary_kisses",
+        ComposerParticles::Off => "settings.appearance.theme.typing_effect_summary_off",
     }
 }
 
@@ -465,7 +469,7 @@ impl SettingsView {
 
     /// Visual effects: the window's glass (Transparency, Blur and Opacity
     /// sliders), the theme's decorations and scene motion, motion in the
-    /// background, typing kisses and the panel edges.
+    /// background, the typing effect and the panel edges.
     pub(super) fn effects_section(&self, cx: &mut Context<Self>) -> Div {
         let state = cx.global::<themes::Themes>();
         let glass = state.glass;
@@ -605,21 +609,21 @@ impl SettingsView {
             ),
         ))
         .child({
-            let choice = crate::shared::kisses::typing(cx);
-            let labels: Vec<String> = TypingKisses::ALL
+            let choice = crate::shared::particles::typing(cx);
+            let labels: Vec<String> = ComposerParticles::ALL
                 .iter()
-                .map(|choice| language::text(cx, kisses_key(*choice)))
+                .map(|choice| language::text(cx, typing_effect_key(*choice)))
                 .collect();
             setting(
-                language::text(cx, "settings.appearance.theme.typing_kisses"),
-                Some(language::text(cx, kisses_summary_key(choice)).into()),
+                language::text(cx, "settings.appearance.theme.typing_effect"),
+                Some(language::text(cx, typing_effect_summary_key(choice)).into()),
                 ui::segmented(
-                    "typing-kisses",
-                    language::text(cx, "settings.appearance.theme.typing_kisses"),
+                    "typing-effect",
+                    language::text(cx, "settings.appearance.theme.typing_effect"),
                     &labels,
-                    TypingKisses::ALL.iter().position(|c| *c == choice),
+                    ComposerParticles::ALL.iter().position(|c| *c == choice),
                     cx.listener(|_, index: &usize, _, cx| {
-                        crate::shared::kisses::set_typing(TypingKisses::ALL[*index], cx);
+                        crate::shared::particles::set_typing(ComposerParticles::ALL[*index], cx);
                         cx.notify();
                     }),
                 ),

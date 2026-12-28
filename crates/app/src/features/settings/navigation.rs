@@ -275,7 +275,7 @@ impl SettingsPage {
                 "settings-nav-appearance-effects",
                 "settings.nav.appearance.effects",
                 "settings.nav.appearance.effects.description",
-                "transparency window opacity blur glass contrast readable readability accessibility scene motion decorations typing kisses hearts particles panel borders border outline edge lines oled",
+                "transparency window opacity blur glass contrast readable readability accessibility scene motion decorations typing sparks lightning kisses hearts particles panel borders border outline edge lines oled",
             ),
             Self::AppearanceTerminal => (
                 C::Appearance,
