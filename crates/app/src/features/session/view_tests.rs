@@ -8105,7 +8105,7 @@ impl gpui_kit::Render for Pane {
 }
 
 /// A pane whose tab has a ready backend and its composer focused, with
-/// typing kisses on (the default) unless `reduce_motion`.
+/// the typing effect on (the default: sparks) unless `reduce_motion`.
 #[cfg(unix)]
 fn typing_pane(
     cx: &mut TestAppContext,
@@ -8152,11 +8152,11 @@ fn frames_for(span: std::time::Duration, cx: &mut VisualTestContext) -> usize {
     asked
 }
 
-/// Typing blows a kiss from the caret; it flies while it lives (frames are
-/// asked for) and lands after its 900 ms (none are).
+/// Typing throws a particle from the caret; it flies while it lives (frames
+/// are asked for) and lands after its 900 ms at most (none are).
 #[cfg(unix)]
 #[gpui::test]
-fn a_typed_kiss_rises_from_the_caret_and_lands(cx: &mut TestAppContext) {
+fn a_typed_particle_flies_from_the_caret_and_lands(cx: &mut TestAppContext) {
     let (view, cx, backend) = typing_pane(cx, false);
     let caret = view.read_with(cx, |view, cx| {
         let caret = view.composer.read(cx).prepaint_caret_geometry();
@@ -8167,7 +8167,7 @@ fn a_typed_kiss_rises_from_the_caret_and_lands(cx: &mut TestAppContext) {
     });
     cx.simulate_keystrokes("a");
     let blown: Vec<_> = view.read_with(cx, |view, _| {
-        view.kisses.iter().map(|(_, at, _)| *at).collect()
+        view.particles.iter().map(|(_, at, _)| *at).collect()
     });
     assert_eq!(blown, [caret]);
     assert!(frames_for(std::time::Duration::from_millis(200), cx) > 0);
@@ -8176,32 +8176,32 @@ fn a_typed_kiss_rises_from_the_caret_and_lands(cx: &mut TestAppContext) {
     backend.stop(&view, cx);
 }
 
-/// With reduced motion the composer blows no kiss and asks for no frame
+/// With reduced motion the composer throws no particle and asks for no frame
 /// beyond the keystroke's own redraw.
 #[cfg(unix)]
 #[gpui::test]
-fn reduced_motion_blows_no_kiss(cx: &mut TestAppContext) {
+fn reduced_motion_blows_no_particle(cx: &mut TestAppContext) {
     let (view, cx, backend) = typing_pane(cx, true);
     cx.simulate_keystrokes("a");
-    assert!(view.read_with(cx, |view, _| view.kisses.is_empty()));
-    // The keystroke itself may redraw the composer once; a kiss would keep
+    assert!(view.read_with(cx, |view, _| view.particles.is_empty()));
+    // The keystroke itself may redraw the composer once; a particle would keep
     // asking for frames after that.
     assert!(cx.update(|window, cx| window.simulate_next_frame(cx)) <= 1);
     assert_eq!(cx.update(|window, cx| window.simulate_next_frame(cx)), 0);
     backend.stop(&view, cx);
 }
 
-/// A kiss's flight redraws only the tab's live layer: the conversation is
-/// drawn for the keystroke and reused from its cache while the kiss flies.
+/// A particle's flight redraws only the tab's live layer: the conversation
+/// is drawn for the keystroke and reused from its cache while it flies.
 #[cfg(unix)]
 #[gpui::test]
-fn a_typed_kiss_redraws_only_the_live_layer(cx: &mut TestAppContext) {
+fn a_typed_particle_redraws_only_the_live_layer(cx: &mut TestAppContext) {
     let (view, cx, backend) = typing_pane(cx, false);
     let renders = || super::view::RENDERS.with(std::cell::Cell::get);
     cx.simulate_keystrokes("a");
     // The keystroke draws the tab, and so does the next frame: an edit
     // leaves it to draw once more, as the text area reports its moved caret
-    // while it paints (gpui-base's input element), kiss or no kiss.
+    // while it paints (gpui-base's input element), particle or no particle.
     assert!(cx.update(|window, cx| window.simulate_next_frame(cx)) > 0);
     cx.run_until_parked();
     let flying = renders();

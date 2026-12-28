@@ -303,7 +303,7 @@ impl SessionView {
     /// Voice finished writing the composer. Its Change events arrive after
     /// this (once the outermost update ends), so the length the composer
     /// now has is recorded as already seen: the text voice wrote is not
-    /// typing and blows no kiss (a kiss per partial kept the frame loop
+    /// typing and throws no particle (one per partial kept the frame loop
     /// busy for the whole dictation).
     pub(super) fn voice_done_writing(&mut self, cx: &App) {
         self.voice_writing = false;

@@ -5,10 +5,10 @@ use std::time::{Duration, Instant};
 
 /// The focus pulse's length.
 const PULSE: Duration = Duration::from_millis(460);
-/// A typed kiss's flight, the least time between two, and how many fly.
-const KISS_LIFE: Duration = Duration::from_millis(900);
-const KISS_GAP: Duration = Duration::from_millis(90);
-const KISSES_MAX: usize = 10;
+/// The least time between two particles and how many fly at once; how long
+/// one lives is the effect's own (`particles::life`).
+const PARTICLE_GAP: Duration = Duration::from_millis(90);
+const PARTICLES_MAX: usize = 10;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::A11yDisabledExt as _;
@@ -26,9 +26,12 @@ use super::session_details::{DetailsText, context_metrics, render_session_detail
 use super::{COMPOSER_MAX, NARROW, TINY};
 use crate::features::session::submit::SKILL_TOKEN_ID;
 use crate::features::session::{CONTEXT, SessionView, Stop};
-use crate::shared::kisses::{HEART, LIPS, noise, paint_sprite};
 use crate::shared::language;
+use crate::shared::particles::{
+    self, HEART, LIPS, SPARK_STAR, noise, paint_dot, paint_sprite, paint_stroke,
+};
 use crate::shared::ui;
+use gentle_core::composer_particles::{self, ComposerParticles};
 use gentle_core::input_style::InputStyle;
 use gentle_core::transcript::format_tokens;
 
@@ -393,27 +396,30 @@ impl SessionView {
             )
     }
 
-    /// The text grew (you typed): blow a small kiss from the caret. At most
-    /// one every `KISS_GAP` and `KISSES_MAX` alive, so it stays a sprinkle.
-    /// None when Configuration turned them off, or with reduced motion.
+    /// The text grew (you typed): throw one particle from the caret with
+    /// the chosen effect. At most one every `PARTICLE_GAP` and
+    /// `PARTICLES_MAX` alive, so it stays a sprinkle. None when Configuration
+    /// turned them off, or with reduced motion.
     /// `edited_len` is the length the edit left, before the app rewrote its
     /// tokens; the length recorded for next time is the one it has now.
-    pub(in crate::features::session) fn blow_kiss(
+    pub(in crate::features::session) fn blow_particles(
         &mut self,
         edited_len: usize,
         cx: &mut Context<Self>,
     ) {
         let typed = edited_len > self.composer_len;
         self.composer_len = self.composer.read(cx).value().len();
-        if !typed || !crate::shared::kisses::typing(cx).plays(cx.reduce_motion()) {
+        let style = particles::typing(cx);
+        if !typed || !style.plays(cx.reduce_motion()) {
             return;
         }
-        self.kisses.retain(|(at, _, _)| at.elapsed() < KISS_LIFE);
+        self.particles
+            .retain(|(at, _, _)| at.elapsed() < particles::LONGEST_LIFE);
         let recent = self
-            .kisses
+            .particles
             .last()
-            .is_some_and(|(at, _, _)| at.elapsed() < KISS_GAP);
-        if recent || self.kisses.len() >= KISSES_MAX {
+            .is_some_and(|(at, _, _)| at.elapsed() < PARTICLE_GAP);
+        if recent || self.particles.len() >= PARTICLES_MAX {
             return;
         }
         let Some(caret) = self.composer.read(cx).prepaint_caret_geometry() else {
@@ -421,72 +427,56 @@ impl SessionView {
         };
         let bounds = caret.cursor_bounds();
         let at = point(bounds.origin.x, bounds.origin.y);
-        self.kisses.push((Instant::now(), at, self.kisses_blown));
-        self.kisses_blown += 1;
+        self.particles
+            .push((Instant::now(), at, self.particles_blown));
+        self.particles_blown += 1;
     }
 
-    /// Drop the kisses that landed and end a finished focus pulse; whether
+    /// Drop the particles that landed and end a finished focus pulse; whether
     /// the pulse still plays (the view then asks for the next frame; the
-    /// kisses ask for the live layer's).
+    /// particles ask for the live layer's).
     pub(super) fn composer_animating(&mut self) -> bool {
-        self.kisses.retain(|(at, _, _)| at.elapsed() < KISS_LIFE);
+        self.particles
+            .retain(|(at, _, _)| at.elapsed() < particles::LONGEST_LIFE);
         if self.composer_pulse.is_some_and(|at| at.elapsed() >= PULSE) {
             self.composer_pulse = None;
         }
         self.composer_pulse.is_some()
     }
 
-    /// The kisses in the air: each rises from where it was blown, swaying,
-    /// pops in small, and fades. Every fourth one is a heart. Painted in
+    /// The particles in the air for the chosen effect: sparks jump and cool,
+    /// lightning bolts crack out and flicker, kisses rise and sway. Painted in
     /// window coordinates, over the composer, on the live layer: while one
     /// flies it asks for the layer's next frame, and the conversation is
     /// reused from its cache.
-    fn render_kisses(&self) -> Option<Div> {
-        if self.kisses.is_empty() {
+    fn render_particles(&self, cx: &App) -> Option<Div> {
+        if self.particles.is_empty() {
             return None;
         }
-        let kisses = self.kisses.clone();
+        let style = particles::typing(cx);
+        if style == ComposerParticles::Off {
+            return None;
+        }
+        let in_flight = self.particles.clone();
         let build = move || {
-            let kisses = kisses.clone();
+            let in_flight = in_flight.clone();
             canvas(
                 |_, _, _| {},
                 move |_, _, window, _| {
+                    let life = style.life();
                     let mut flying = false;
-                    for (born, from, i) in &kisses {
-                        let age = born.elapsed().as_secs_f32() / KISS_LIFE.as_secs_f32();
+                    for (born, from, i) in &in_flight {
+                        let age = born.elapsed().as_secs_f32() / life;
                         if age >= 1. {
                             continue;
                         }
                         flying = true;
-                        let i = *i;
-                        let travel = 1. - (1. - age).powi(3);
-                        let rise = 26. + 18. * noise(i, 2);
-                        let drift = (noise(i, 1) * 2. - 1.) * 12.;
-                        let sway = (age * 9. + i as f32).sin() * 4.;
-                        let at = point(
-                            from.x + px(drift * travel + sway),
-                            from.y - px(rise * travel),
-                        );
-                        let grow = ui::spring((age * 3.).min(1.));
-                        let dot = (1.1 + 0.4 * noise(i, 3)) * (0.5 + 0.5 * grow);
-                        let alpha = if age > 0.55 { (1. - age) / 0.45 } else { 1. };
-                        let heart = i % 4 == 3;
-                        let (body, line) = if heart {
-                            (ui::petal(), ui::petal())
-                        } else {
-                            (
-                                hsla(340. / 360., 0.85, 0.62, 1.),
-                                hsla(340. / 360., 0.70, 0.30, 1.),
-                            )
-                        };
-                        paint_sprite(
-                            window,
-                            if heart { &HEART } else { &LIPS },
-                            at,
-                            dot,
-                            body.opacity(alpha),
-                            line.opacity(alpha),
-                        );
+                        match style {
+                            ComposerParticles::Sparks => paint_sparks(window, *from, *i, age),
+                            ComposerParticles::Lightning => paint_lightning(window, *from, *i, age),
+                            ComposerParticles::Kisses => paint_kiss(window, *from, *i, age),
+                            ComposerParticles::Off => {}
+                        }
                     }
                     // Only the layer's copy paints: the slot's is invisible.
                     if flying {
@@ -498,7 +488,7 @@ impl SessionView {
             .size_0()
             .into_any_element()
         };
-        Some(self.live_slots.slot("kisses", build).absolute().size_0())
+        Some(self.live_slots.slot("particles", build).absolute().size_0())
     }
 
     /// Play the focus pulse (none with reduced motion): frames are asked
@@ -978,7 +968,7 @@ impl SessionView {
                     )
                     .child(composer),
             )
-            .children(self.render_kisses());
+            .children(self.render_particles(cx));
         (main.into_any_element(), strip)
     }
 
@@ -1182,4 +1172,107 @@ fn on_text_line(element: impl IntoElement) -> Div {
 fn stop_tip(cx: &App) -> SharedString {
     let stop = language::text(cx, "session.composer.stop");
     ui::with_action_keys(&stop, &Stop, Some(CONTEXT), cx)
+}
+
+/// An ember's color at `heat`: white-hot when it leaves the caret, cooling to
+/// orange and then to a dull red.
+fn ember_color(heat: f32, alpha: f32) -> Hsla {
+    let hue = (20. + 26. * heat) / 360.;
+    let saturation = 0.95 - 0.25 * heat;
+    let lightness = 0.48 + 0.42 * heat * heat;
+    hsla(hue, saturation, lightness, alpha)
+}
+
+/// A bolt's blue-white core.
+fn bolt_core(alpha: f32) -> Hsla {
+    hsla(210. / 360., 0.95, 0.82, alpha)
+}
+
+/// The halo around a bolt's core.
+fn bolt_glow(alpha: f32) -> Hsla {
+    hsla(215. / 360., 0.90, 0.55, alpha)
+}
+
+/// A kiss rising from where it was blown, swaying, popping in, and fading.
+/// Every fourth one is a heart.
+fn paint_kiss(window: &mut Window, from: Point<Pixels>, i: usize, age: f32) {
+    let travel = 1. - (1. - age).powi(3);
+    let rise = 26. + 18. * noise(i, 2);
+    let drift = (noise(i, 1) * 2. - 1.) * 12.;
+    let sway = (age * 9. + i as f32).sin() * 4.;
+    let at = point(
+        from.x + px(drift * travel + sway),
+        from.y - px(rise * travel),
+    );
+    let grow = ui::spring((age * 3.).min(1.));
+    let dot = (1.1 + 0.4 * noise(i, 3)) * (0.5 + 0.5 * grow);
+    let alpha = if age > 0.55 { (1. - age) / 0.45 } else { 1. };
+    let heart = i % 4 == 3;
+    let (body, line) = if heart {
+        (ui::petal(), ui::petal())
+    } else {
+        (
+            hsla(340. / 360., 0.85, 0.62, 1.),
+            hsla(340. / 360., 0.70, 0.30, 1.),
+        )
+    };
+    paint_sprite(
+        window,
+        if heart { &HEART } else { &LIPS },
+        at,
+        dot,
+        body.opacity(alpha),
+        line.opacity(alpha),
+    );
+}
+
+/// A burst of sparks jumping out of the caret: a star flare pops as they
+/// leave, the embers fly up and out, gravity drags them back and they cool.
+fn paint_sparks(window: &mut Window, from: Point<Pixels>, i: usize, age: f32) {
+    if let Some((dot, alpha)) = composer_particles::spark_flare(i, age) {
+        let hot = hsla(48. / 360., 1., 0.9, alpha);
+        paint_sprite(window, &SPARK_STAR, from, dot * 1.5, hot, hot);
+    }
+    for ember in composer_particles::spark_embers(i, 4, age) {
+        let at = point(from.x + px(ember.dx), from.y + px(ember.dy));
+        paint_dot(window, at, ember.dot, ember_color(ember.heat, ember.alpha));
+    }
+}
+
+/// A jagged blue bolt cracking out of the caret: it shoots out, flickers, and
+/// is gone; a couple of embers ride along with it.
+fn paint_lightning(window: &mut Window, from: Point<Pixels>, i: usize, age: f32) {
+    let alpha = composer_particles::bolt_alpha(i, age);
+    let reveal = composer_particles::bolt_reveal(age);
+    if alpha > 0. {
+        for stroke in composer_particles::bolt_strokes(i) {
+            let total: f32 = stroke.windows(2).map(|w| segment_len(w[0], w[1])).sum();
+            let mut left = total * reveal;
+            for segment in stroke.windows(2) {
+                if left <= 0. {
+                    break;
+                }
+                let len = segment_len(segment[0], segment[1]);
+                let t = (left / len).min(1.);
+                let tip = (
+                    segment[0].0 + (segment[1].0 - segment[0].0) * t,
+                    segment[0].1 + (segment[1].1 - segment[0].1) * t,
+                );
+                let a = point(from.x + px(segment[0].0), from.y + px(segment[0].1));
+                let b = point(from.x + px(tip.0), from.y + px(tip.1));
+                paint_stroke(window, a, b, 3.2, bolt_glow(alpha * 0.22));
+                paint_stroke(window, a, b, 1.1, bolt_core(alpha));
+                left -= len;
+            }
+        }
+    }
+    for ember in composer_particles::spark_embers(i, 2, age) {
+        let at = point(from.x + px(ember.dx), from.y + px(ember.dy));
+        paint_dot(window, at, ember.dot, ember_color(ember.heat, ember.alpha));
+    }
+}
+
+/// How long one segment of a bolt is, in px.
+fn segment_len(a: (f32, f32), b: (f32, f32)) -> f32 {
+    ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt()
 }
