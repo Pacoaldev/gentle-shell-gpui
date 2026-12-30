@@ -249,6 +249,9 @@ fn scan(cwd: &Folder, top: &Folder, unindexed: bool, permit: GitPermit<'_>) -> O
         1 => (None, false),
         _ => return None,
     };
+    // A commit leaves status clean: the tree compares this to know its
+    // listing went stale. `None` before the first commit.
+    let head = git(cwd, &["rev-parse", "--verify", "-q", "HEAD"]).map(|oid| oid.trim().to_owned());
     let mut args = vec![
         "--no-optional-locks",
         "status",
@@ -291,7 +294,11 @@ fn scan(cwd: &Folder, top: &Folder, unindexed: bool, permit: GitPermit<'_>) -> O
             file.removed = Some(0);
         }
     }
-    Some(GitSnapshot { branch, files })
+    Some(GitSnapshot {
+        branch,
+        head,
+        files,
+    })
 }
 
 /// Untracked files' line counts, so each poll only reads files that changed.
@@ -655,5 +662,38 @@ mod tests {
             ]
         );
         assert!(unchanged, "snapshot rewrote .git/index");
+    }
+    /// The tree lists an open folder again when the poll says the files may
+    /// have changed. A commit leaves nothing in status, so HEAD is the sign.
+    #[test]
+    fn snapshot_records_head_so_a_commit_is_visible_to_a_poll() {
+        let Some(dir) = super::super::tests::stat_dirty_repo("head-oid") else {
+            return;
+        };
+        let sh = |args: &[&str]| super::super::run(&dir, args).unwrap();
+        sh(&["add", "-A"]);
+        sh(&["commit", "-q", "-m", "clean"]);
+        let before = observe(&dir, Some(Instant::now()))
+            .unwrap()
+            .snapshot
+            .unwrap();
+        std::fs::write(dir.join("later.txt"), "x\n").unwrap();
+        sh(&["add", "-A"]);
+        sh(&["commit", "-q", "-m", "later"]);
+        let after = observe(&dir, Some(Instant::now()))
+            .unwrap()
+            .snapshot
+            .unwrap();
+        let _ = std::fs::remove_dir_all(dir.path());
+        assert_eq!(before.head.as_deref().map(str::len), Some(40));
+        assert!(
+            before.files.is_empty(),
+            "the first commit left status clean"
+        );
+        assert!(
+            after.files.is_empty(),
+            "the second commit left status clean"
+        );
+        assert_ne!(before.head, after.head, "a commit moves HEAD");
     }
 }

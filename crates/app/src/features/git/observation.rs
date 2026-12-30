@@ -221,6 +221,7 @@ mod tests {
                             active.fetch_sub(1, Ordering::SeqCst);
                             Some(Arc::new(GitSnapshot {
                                 branch: Some(path.display().to_string()),
+                                head: None,
                                 files: vec![],
                             }))
                         })

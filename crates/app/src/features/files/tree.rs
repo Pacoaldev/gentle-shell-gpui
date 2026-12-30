@@ -243,6 +243,9 @@ pub struct FileTreeView {
     changed: HashMap<PathBuf, char>,
     dirty_dirs: HashSet<PathBuf>,
     visible: bool,
+    /// Whether the window was active at the last poll, so becoming active
+    /// again re-lists what was changed while the window was away.
+    active: bool,
     focus: FocusHandle,
     scroll: UniformListScrollHandle,
     changes: Entity<ChangesView>,
@@ -395,6 +398,7 @@ impl FileTreeView {
             changed: HashMap::new(),
             dirty_dirs: HashSet::new(),
             visible: true,
+            active: true,
             focus: cx.focus_handle(),
             scroll: UniformListScrollHandle::new(),
             changes,
@@ -429,7 +433,14 @@ impl FileTreeView {
                 // Review also needs the scoped inventory while Changes shows
                 // its separate, repository-wide staged and unstaged lists.
                 let Ok(due) = this.update_in(cx, |this, window, cx| {
-                    let shown = this.visible && window.is_window_active();
+                    let active = window.is_window_active();
+                    let shown = this.visible && active;
+                    // Changes made while the window was away never reached the
+                    // poll: list what is open again as soon as it is back.
+                    if shown && !this.active {
+                        this.reload_listings(cx);
+                    }
+                    this.active = active;
                     if this.there.is_some() {
                         if shown && this.tab == Tab::Files {
                             this.reload_listings(cx);
@@ -1043,8 +1054,8 @@ impl FileTreeView {
         if self.git.as_ref() == Some(&state) {
             return;
         }
-        let paths_changed = self.git.as_ref().and_then(|g| g.as_ref()).map(|g| paths(g))
-            != state.as_ref().map(paths);
+        let before = self.git.as_ref().and_then(|g| g.as_ref());
+        let stale = listings_stale(before, state.as_ref());
         self.changed.clear();
         self.dirty_dirs.clear();
         if let Some(state) = &state {
@@ -1060,8 +1071,9 @@ impl FileTreeView {
         }
         let first = self.git.is_none();
         self.git = Some(state);
-        // Files appearing or disappearing show up in git status first.
-        if paths_changed && !first {
+        // Files appearing or disappearing show up in git status first; a
+        // commit shows up nowhere else.
+        if stale && !first {
             self.reload_listings(cx);
         }
         cx.notify();
@@ -2690,6 +2702,14 @@ fn paths(state: &GitState) -> Vec<&str> {
         .collect()
 }
 
+/// Whether a poll's answer means the open folders must be listed again:
+/// status gained or lost a path, or HEAD moved, since a commit leaves status
+/// clean and is the only sign the files on disk changed.
+fn listings_stale(before: Option<&GitState>, after: Option<&GitState>) -> bool {
+    before.map(paths) != after.map(paths)
+        || before.map(|state| &state.snapshot.head) != after.map(|state| &state.snapshot.head)
+}
+
 /// What a click on a tree row does, by click count.
 enum ClickOutcome {
     /// Folders toggle open and closed.
@@ -3583,5 +3603,47 @@ mod remote_tests {
         tree.update(cx, |tree, cx| tree.follow_files(None, cx));
         assert_eq!(rows(&tree, cx), here, "as it was left");
         let _ = std::fs::remove_dir_all(&local);
+    }
+}
+#[cfg(test)]
+mod listings_stale_tests {
+    use super::{GitState, listings_stale};
+    use crate::features::git::{Folder, GitSnapshot};
+    use gentle_core::git::status::FileChange;
+    use std::sync::Arc;
+    fn state(head: Option<&str>, files: &[&str]) -> GitState {
+        GitState {
+            toplevel: Folder::here("/tmp/repo"),
+            snapshot: Arc::new(GitSnapshot {
+                branch: Some("main".into()),
+                head: head.map(str::to_owned),
+                files: files
+                    .iter()
+                    .map(|path| FileChange {
+                        path: (*path).to_owned(),
+                        status: '?',
+                        added: Some(0),
+                        removed: Some(0),
+                    })
+                    .collect(),
+            }),
+            followed: None,
+        }
+    }
+    /// A commit between two polls: status is clean on both sides, HEAD moved.
+    #[test]
+    fn a_commit_lists_the_open_folders_again() {
+        let before = state(Some("aaaa"), &[]);
+        let after = state(Some("bbbb"), &[]);
+        assert!(listings_stale(Some(&before), Some(&after)));
+        assert!(!listings_stale(Some(&after), Some(&after)));
+    }
+    /// Files appearing and disappearing in status still count on their own.
+    #[test]
+    fn a_new_or_gone_status_path_lists_the_open_folders_again() {
+        let clean = state(Some("aaaa"), &[]);
+        let dirty = state(Some("aaaa"), &["agents/new.json"]);
+        assert!(listings_stale(Some(&clean), Some(&dirty)));
+        assert!(listings_stale(Some(&dirty), Some(&clean)));
     }
 }

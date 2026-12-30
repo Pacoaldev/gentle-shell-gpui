@@ -16,6 +16,9 @@ pub struct FileChange {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GitSnapshot {
     pub branch: Option<String>,
+    /// The commit HEAD names, `None` before the first commit. A commit leaves
+    /// status clean, so this is what tells a watcher the tree moved.
+    pub head: Option<String>,
     pub files: Vec<FileChange>,
 }
 
